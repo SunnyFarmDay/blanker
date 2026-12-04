@@ -7,7 +7,10 @@
         ShowInTaskbar="False"
         Topmost="True"
         AllowsTransparency="True"
-        Background="Black"
-        Opacity="0"
+        Background="Transparent"
+        Opacity="1"
         Focusable="False"
-        ShowActivated="False" />
+        ShowActivated="False">
+    <!-- Animate the veil, not Window.Opacity — smoother on layered windows. -->
+    <Rectangle x:Name="Veil" Fill="Black" Opacity="0" />
+</Window>

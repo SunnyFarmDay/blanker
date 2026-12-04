@@ -9,12 +9,33 @@ public sealed class AppSettings
     public bool IsEnabled { get; set; } = true;
     public double BlankDelaySeconds { get; set; } = 3;
     public int FadeDurationMs { get; set; } = 280;
+    /// <summary>Legacy global default (migrated into per-monitor map on load).</summary>
+    public double BlankOpacity { get; set; } = 1.0;
+    /// <summary>Per-monitor blank strength (0.05–1.0). Missing keys use <see cref="BlankOpacity"/>.</summary>
+    public Dictionary<string, double> BlankOpacityByDevice { get; set; } =
+        new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Wake a blanked monitor when a window is focused/shown on it.</summary>
+    public bool WakeOnWindowActivity { get; set; } = true;
+    /// <summary>Launch Blanker when Windows starts (current user).</summary>
+    public bool LaunchOnStartup { get; set; } = true;
     public string HotkeyModifiers { get; set; } = "Control,Alt";
     public string HotkeyKey { get; set; } = "B";
     public List<string> EnabledDevices { get; set; } = [];
     public bool HasSavedSelection { get; set; }
 
     public static AppSettings CreateDefaults() => new();
+
+    public double GetBlankOpacity(string deviceName)
+    {
+        if (BlankOpacityByDevice.TryGetValue(deviceName, out var opacity))
+            return Math.Clamp(opacity, 0.05, 1.0);
+        return Math.Clamp(BlankOpacity, 0.05, 1.0);
+    }
+
+    public void SetBlankOpacity(string deviceName, double opacity)
+    {
+        BlankOpacityByDevice[deviceName] = Math.Clamp(opacity, 0.05, 1.0);
+    }
 
     public ModifierKeys GetModifiers()
     {
@@ -55,7 +76,10 @@ public sealed class AppSettings
 
 public static class SettingsStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true
+    };
 
     private static string Path =>
         System.IO.Path.Combine(
@@ -70,8 +94,15 @@ public static class SettingsStore
             if (!File.Exists(Path))
                 return AppSettings.CreateDefaults();
 
-            return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(Path), JsonOptions)
-                   ?? AppSettings.CreateDefaults();
+            var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(Path), JsonOptions)
+                           ?? AppSettings.CreateDefaults();
+
+            // Rebuild dictionary with case-insensitive comparer after JSON deserialize.
+            settings.BlankOpacityByDevice = new Dictionary<string, double>(
+                settings.BlankOpacityByDevice ?? [],
+                StringComparer.OrdinalIgnoreCase);
+
+            return settings;
         }
         catch
         {

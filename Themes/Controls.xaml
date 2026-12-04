@@ -152,4 +152,114 @@
             </Trigger>
         </Style.Triggers>
     </Style>
+
+    <!-- design.md slider: charcoal track, accent fill, red+gold thumb, click-to-point -->
+    <Style x:Key="SliderTrackDecrease" TargetType="RepeatButton">
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RepeatButton">
+                    <Grid Background="Transparent" Height="20">
+                        <Border Height="6"
+                                CornerRadius="3,0,0,3"
+                                Background="{StaticResource Accent}"
+                                VerticalAlignment="Center" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="SliderTrackIncrease" TargetType="RepeatButton">
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RepeatButton">
+                    <Grid Background="Transparent" Height="20">
+                        <Border Height="6"
+                                CornerRadius="0,3,3,0"
+                                Background="{StaticResource Bg3}"
+                                BorderBrush="{StaticResource BorderStrong}"
+                                BorderThickness="0,1,1,1"
+                                VerticalAlignment="Center" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="SliderThumb" TargetType="Thumb">
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="Width" Value="18" />
+        <Setter Property="Height" Value="18" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Thumb">
+                    <Grid>
+                        <Ellipse x:Name="Halo"
+                                 Width="18" Height="18"
+                                 Fill="#40FF2D3D"
+                                 Visibility="Collapsed" />
+                        <Ellipse x:Name="Knob"
+                                 Width="14" Height="14"
+                                 Fill="{StaticResource Accent}"
+                                 Stroke="{StaticResource Live}"
+                                 StrokeThickness="1.5"
+                                 HorizontalAlignment="Center"
+                                 VerticalAlignment="Center" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Halo" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="Knob" Property="Fill" Value="{StaticResource AccentHover}" />
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="Halo" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="Knob" Property="Fill" Value="{StaticResource AccentHover}" />
+                            <Setter TargetName="Knob" Property="Stroke" Value="{StaticResource Text}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <ControlTemplate x:Key="HorizontalSlider" TargetType="Slider">
+        <Grid VerticalAlignment="Center" MinHeight="24">
+            <Border Height="6"
+                    CornerRadius="3"
+                    Background="{StaticResource Bg3}"
+                    VerticalAlignment="Center"
+                    Margin="7,0" />
+            <Track x:Name="PART_Track">
+                <Track.DecreaseRepeatButton>
+                    <RepeatButton Style="{StaticResource SliderTrackDecrease}"
+                                  Command="Slider.DecreaseLarge" />
+                </Track.DecreaseRepeatButton>
+                <Track.Thumb>
+                    <Thumb Style="{StaticResource SliderThumb}" />
+                </Track.Thumb>
+                <Track.IncreaseRepeatButton>
+                    <RepeatButton Style="{StaticResource SliderTrackIncrease}"
+                                  Command="Slider.IncreaseLarge" />
+                </Track.IncreaseRepeatButton>
+            </Track>
+        </Grid>
+    </ControlTemplate>
+
+    <Style TargetType="Slider">
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="IsMoveToPointEnabled" Value="True" />
+        <Setter Property="IsSnapToTickEnabled" Value="False" />
+        <Setter Property="Height" Value="24" />
+        <Setter Property="MinHeight" Value="24" />
+        <Setter Property="Focusable" Value="True" />
+        <Setter Property="Stylus.IsPressAndHoldEnabled" Value="False" />
+        <Setter Property="Template" Value="{StaticResource HorizontalSlider}" />
+    </Style>
 </ResourceDictionary>
+

@@ -11,7 +11,9 @@ public sealed class BlankerController : IDisposable
     private readonly DispatcherTimer _timer;
     private readonly AppSettings _settings;
     private readonly HotkeyService _hotkeys = new();
+    private readonly WindowActivityService _windowActivity = new();
     private string? _cursorDevice;
+    private string? _windowAwakeDevice;
 
     public event Action? SettingsChanged;
     public event Action? MonitorsChanged;
@@ -39,6 +41,18 @@ public sealed class BlankerController : IDisposable
             else
                 dispatcher.Invoke(ToggleEnabledFromHotkey);
         };
+
+        _windowActivity.WindowActivatedOnBounds += bounds =>
+        {
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher is null)
+                return;
+
+            if (dispatcher.CheckAccess())
+                OnWindowActivity(bounds);
+            else
+                dispatcher.BeginInvoke(() => OnWindowActivity(bounds));
+        };
     }
 
     private void ToggleEnabledFromHotkey()
@@ -58,6 +72,9 @@ public sealed class BlankerController : IDisposable
     {
         RefreshMonitors(selectAllIfEmpty: !_settings.HasSavedSelection);
         RegisterHotkeyFromSettings();
+        // Keep registry in sync with saved preference (e.g. after moving the exe).
+        StartupService.TrySetEnabled(_settings.LaunchOnStartup, out _);
+        _windowActivity.Start();
         _timer.Start();
     }
 
@@ -138,6 +155,97 @@ public sealed class BlankerController : IDisposable
         SettingsChanged?.Invoke();
     }
 
+    public double GetMonitorBlankOpacity(string deviceName) =>
+        _settings.GetBlankOpacity(deviceName);
+
+    public void PreviewMonitorOpacity(string deviceName, double opacity)
+    {
+        _settings.SetBlankOpacity(deviceName, opacity);
+        EnsureOverlayForPreview(deviceName);
+        if (_overlays.TryGetValue(deviceName, out var overlay))
+            overlay.BeginOpacityPreview(_settings.GetBlankOpacity(deviceName));
+    }
+
+    public void CommitMonitorOpacity(string deviceName)
+    {
+        if (_overlays.TryGetValue(deviceName, out var overlay))
+            overlay.EndOpacityPreview();
+
+        Persist();
+
+        // Preview may have created a temp overlay for a disabled monitor — drop it.
+        if (!_enabledDevices.Contains(deviceName))
+        {
+            if (_overlays.TryGetValue(deviceName, out overlay))
+            {
+                overlay.Close();
+                _overlays.Remove(deviceName);
+            }
+
+            return;
+        }
+
+        if (!_overlays.TryGetValue(deviceName, out overlay))
+            return;
+
+        var cursor = MonitorService.GetCursorPosition();
+        _cursorDevice = MonitorService.FindMonitorAt(cursor, Monitors)?.DeviceName;
+
+        if (!_settings.IsEnabled)
+        {
+            overlay.FadeClear();
+            return;
+        }
+
+        if (ShouldStayAwake(deviceName))
+        {
+            _blankDueAt.Remove(deviceName);
+            overlay.FadeClear();
+        }
+        else
+        {
+            _blankDueAt[deviceName] = DateTime.UtcNow;
+            overlay.SetBlankOpacity(_settings.GetBlankOpacity(deviceName));
+            overlay.FadeToBlack();
+        }
+    }
+
+    private void EnsureOverlayForPreview(string deviceName)
+    {
+        if (_overlays.ContainsKey(deviceName))
+            return;
+
+        var monitor = Monitors.FirstOrDefault(m =>
+            string.Equals(m.DeviceName, deviceName, StringComparison.OrdinalIgnoreCase));
+        if (monitor is null)
+            return;
+
+        // Temporarily show overlay for live preview even if monitor isn't enabled yet.
+        var overlay = new OverlayWindow(monitor, _settings.FadeDurationMs, _settings.GetBlankOpacity(deviceName));
+        overlay.Show();
+        _overlays[deviceName] = overlay;
+    }
+
+    public void SetWakeOnWindowActivity(bool enabled)
+    {
+        _settings.WakeOnWindowActivity = enabled;
+        if (!enabled)
+            _windowAwakeDevice = null;
+        Persist();
+        SettingsChanged?.Invoke();
+    }
+
+    public bool SetLaunchOnStartup(bool enabled, out string? error)
+    {
+        if (!StartupService.TrySetEnabled(enabled, out error))
+            return false;
+
+        _settings.LaunchOnStartup = enabled;
+        Persist();
+        SettingsChanged?.Invoke();
+        return true;
+    }
+
     public bool TrySetHotkey(System.Windows.Input.ModifierKeys modifiers, System.Windows.Input.Key key, out string? error)
     {
         if (!_hotkeys.TryRegister(modifiers, key, out error))
@@ -155,10 +263,19 @@ public sealed class BlankerController : IDisposable
         _settings.IsEnabled = defaults.IsEnabled;
         _settings.BlankDelaySeconds = defaults.BlankDelaySeconds;
         _settings.FadeDurationMs = defaults.FadeDurationMs;
+        _settings.BlankOpacity = defaults.BlankOpacity;
+        _settings.BlankOpacityByDevice = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        _settings.WakeOnWindowActivity = defaults.WakeOnWindowActivity;
+        _settings.LaunchOnStartup = defaults.LaunchOnStartup;
+        StartupService.TrySetEnabled(_settings.LaunchOnStartup, out _);
         _settings.SetHotkey(defaults.GetModifiers(), defaults.GetKey());
+        _windowAwakeDevice = null;
 
-        foreach (var overlay in _overlays.Values)
+        foreach (var (device, overlay) in _overlays)
+        {
             overlay.SetFadeDuration(_settings.FadeDurationMs);
+            overlay.SetBlankOpacity(_settings.GetBlankOpacity(device));
+        }
 
         RegisterHotkeyFromSettings();
         _blankDueAt.Clear();
@@ -195,6 +312,7 @@ public sealed class BlankerController : IDisposable
                 if (existing.Monitor.Bounds == monitor.Bounds)
                 {
                     existing.SetFadeDuration(_settings.FadeDurationMs);
+                    existing.SetBlankOpacity(_settings.GetBlankOpacity(device));
                     continue;
                 }
 
@@ -202,11 +320,56 @@ public sealed class BlankerController : IDisposable
                 _overlays.Remove(device);
             }
 
-            var overlay = new OverlayWindow(monitor, _settings.FadeDurationMs);
+            var opacity = _settings.GetBlankOpacity(device);
+            var overlay = new OverlayWindow(monitor, _settings.FadeDurationMs, opacity);
             overlay.Show();
             _overlays[device] = overlay;
         }
     }
+
+    private void OnWindowActivity(System.Windows.Rect bounds)
+    {
+        if (!_settings.IsEnabled || !_settings.WakeOnWindowActivity)
+            return;
+
+        var center = new System.Windows.Point(
+            bounds.X + bounds.Width / 2,
+            bounds.Y + bounds.Height / 2);
+        var monitor = MonitorService.FindMonitorAt(center, Monitors);
+        if (monitor is null || !_overlays.TryGetValue(monitor.DeviceName, out var overlay))
+            return;
+
+        _windowAwakeDevice = monitor.DeviceName;
+        _blankDueAt.Remove(monitor.DeviceName);
+        overlay.FadeClear();
+    }
+
+    private void RefreshWindowAwakeDevice()
+    {
+        if (!_settings.WakeOnWindowActivity)
+        {
+            _windowAwakeDevice = null;
+            return;
+        }
+
+        if (!WindowActivityService.TryGetForegroundWakeBounds(out var bounds))
+        {
+            _windowAwakeDevice = null;
+            return;
+        }
+
+        var center = new System.Windows.Point(
+            bounds.X + bounds.Width / 2,
+            bounds.Y + bounds.Height / 2);
+        var monitor = MonitorService.FindMonitorAt(center, Monitors);
+        _windowAwakeDevice = monitor is not null && _overlays.ContainsKey(monitor.DeviceName)
+            ? monitor.DeviceName
+            : null;
+    }
+
+    private bool ShouldStayAwake(string device) =>
+        device == _cursorDevice ||
+        (_settings.WakeOnWindowActivity && device == _windowAwakeDevice);
 
     private void Tick()
     {
@@ -214,6 +377,8 @@ public sealed class BlankerController : IDisposable
         var current = MonitorService.FindMonitorAt(cursor, Monitors);
         var device = current?.DeviceName;
         var now = DateTime.UtcNow;
+
+        RefreshWindowAwakeDevice();
 
         if (device != _cursorDevice)
         {
@@ -225,7 +390,8 @@ public sealed class BlankerController : IDisposable
             }
 
             // Mouse left a monitor: start / refresh blank countdown for that display.
-            if (_cursorDevice is not null && _overlays.ContainsKey(_cursorDevice) && _settings.IsEnabled)
+            if (_cursorDevice is not null && _overlays.ContainsKey(_cursorDevice) && _settings.IsEnabled
+                && !ShouldStayAwake(_cursorDevice))
                 _blankDueAt[_cursorDevice] = now.AddSeconds(_settings.BlankDelaySeconds);
 
             _cursorDevice = device;
@@ -236,8 +402,13 @@ public sealed class BlankerController : IDisposable
 
         foreach (var (overlayDevice, overlay) in _overlays)
         {
-            if (overlayDevice == _cursorDevice)
+            if (ShouldStayAwake(overlayDevice))
+            {
+                _blankDueAt.Remove(overlayDevice);
+                // Idempotent — StartFade no-ops if already clearing/clear (no per-tick restart).
+                overlay.FadeClear();
                 continue;
+            }
 
             if (!_blankDueAt.TryGetValue(overlayDevice, out var dueAt))
             {
@@ -290,6 +461,7 @@ public sealed class BlankerController : IDisposable
     public void Dispose()
     {
         _timer.Stop();
+        _windowActivity.Dispose();
         _hotkeys.Dispose();
         foreach (var overlay in _overlays.Values)
             overlay.Close();

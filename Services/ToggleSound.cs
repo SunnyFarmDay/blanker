@@ -11,10 +11,11 @@ internal static class ToggleSound
 
     public static void Play(bool enabled)
     {
-        // Two-tone blip: shared first, then rise for on / fall for off.
-        const double first = 520;
-        double second = enabled ? 780 : 420;
-        var wav = BuildTwoToneWav(first, second, noteMs: 85, gapMs: 18, peak: 0.2);
+        // Two-tone: C → higher G (on), C → lower G (off).
+        const double c5 = 523.25;
+        const double g5 = 783.99; // fifth above C
+        const double g4 = 392.00; // fifth below C
+        var wav = BuildTwoToneWav(c5, enabled ? g5 : g4, noteMs: 85, gapMs: 18, peak: 0.2);
 
         lock (Gate)
         {

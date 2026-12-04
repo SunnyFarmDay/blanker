@@ -100,6 +100,7 @@
             <Setter Property="Padding" Value="10,8" />
             <Setter Property="CaretBrush" Value="{StaticResource Text}" />
         </Style>
+
     </Window.Resources>
 
     <Grid>
@@ -131,8 +132,15 @@
             </Ellipse.Fill>
         </Ellipse>
 
-        <DockPanel Margin="18">
-            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+        <!-- Bottom margin is 0 so footer padding alone controls space under the buttons. -->
+        <Grid Margin="18,18,18,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <DockPanel Grid.Row="0" Margin="0,0,0,16">
                 <Image Source="pack://application:,,,/Assets/icon-64.png"
                        Width="36" Height="36"
                        DockPanel.Dock="Left"
@@ -144,13 +152,7 @@
                 </StackPanel>
             </DockPanel>
 
-            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
-                <Button Content="Restore defaults" Style="{StaticResource GhostButton}"
-                        Margin="0,0,8,0" Click="RestoreDefaults_Click" />
-                <Button Content="Close" Style="{StaticResource AccentButton}" Click="Close_Click" />
-            </StackPanel>
-
-            <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                 <StackPanel>
                     <Border Style="{StaticResource PanelBorder}">
                         <StackPanel>
@@ -159,8 +161,17 @@
                                       Content="Blanking enabled"
                                       Checked="EnabledCheck_Changed"
                                       Unchecked="EnabledCheck_Changed" />
-                            <TextBlock Text="Hotkey toggles this on / off globally."
-                                       Style="{StaticResource MutedText}" Margin="0,6,0,0" />
+                            <CheckBox x:Name="WakeOnWindowCheck"
+                                      Content="Wake on window focus"
+                                      Checked="WakeOnWindowCheck_Changed"
+                                      Unchecked="WakeOnWindowCheck_Changed" />
+                            <CheckBox x:Name="LaunchOnStartupCheck"
+                                      Content="Launch on Windows startup"
+                                      Checked="LaunchOnStartupCheck_Changed"
+                                      Unchecked="LaunchOnStartupCheck_Changed" />
+                            <TextBlock Text="Hotkey toggles blanking. Window focus wakes a blanked monitor. Startup uses your user login."
+                                       Style="{StaticResource MutedText}" Margin="0,6,0,0"
+                                       TextWrapping="Wrap" />
                         </StackPanel>
                     </Border>
 
@@ -237,11 +248,30 @@
                                         Click="RefreshMonitors_Click" />
                                 <TextBlock Text="MONITORS" Style="{StaticResource SectionLabel}" VerticalAlignment="Center" />
                             </DockPanel>
+                            <TextBlock Text="Enable a display, then set its blank strength (dim → full black)."
+                                       Style="{StaticResource MutedText}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,0,0,10" />
                             <StackPanel x:Name="MonitorList" />
                         </StackPanel>
                     </Border>
                 </StackPanel>
             </ScrollViewer>
-        </DockPanel>
+
+            <!-- Equal padding above/below buttons (divider → buttons → window bottom). -->
+            <Border Grid.Row="2"
+                    BorderBrush="{StaticResource Border}"
+                    BorderThickness="0,1,0,0"
+                    Padding="0,16"
+                    Margin="0,8,0,0">
+                <StackPanel Orientation="Horizontal"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center">
+                    <Button Content="Restore defaults" Style="{StaticResource GhostButton}"
+                            Margin="0,0,8,0" Click="RestoreDefaults_Click" />
+                    <Button Content="Close" Style="{StaticResource AccentButton}" Click="Close_Click" />
+                </StackPanel>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

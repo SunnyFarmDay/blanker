@@ -1,11 +1,15 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using Blanker.Native;
 using Blanker.Services;
+using Brush = System.Windows.Media.Brush;
 using CheckBox = System.Windows.Controls.CheckBox;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using MessageBox = System.Windows.MessageBox;
+using Orientation = System.Windows.Controls.Orientation;
+using Slider = System.Windows.Controls.Slider;
 
 namespace Blanker;
 
@@ -14,6 +18,7 @@ public partial class SettingsWindow : Window
     private readonly BlankerController _controller;
     private bool _capturingHotkey;
     private bool _suppressEvents;
+    private string? _opacityDraggingDevice;
 
     public SettingsWindow(BlankerController controller)
     {
@@ -32,6 +37,10 @@ public partial class SettingsWindow : Window
 
     private void OnControllerChanged()
     {
+        // Don't rebuild mid-drag — it would rip the slider out from under the pointer.
+        if (_opacityDraggingDevice is not null)
+            return;
+
         Dispatcher.Invoke(RefreshFromController);
     }
 
@@ -39,6 +48,8 @@ public partial class SettingsWindow : Window
     {
         _suppressEvents = true;
         EnabledCheck.IsChecked = _controller.IsEnabled;
+        WakeOnWindowCheck.IsChecked = _controller.Settings.WakeOnWindowActivity;
+        LaunchOnStartupCheck.IsChecked = _controller.Settings.LaunchOnStartup;
         HotkeyBox.Text = _controller.Settings.HotkeyDisplay;
         BlankDelayBox.Text = _controller.Settings.BlankDelaySeconds.ToString("0.##", CultureInfo.InvariantCulture);
         FadeMsBox.Text = _controller.Settings.FadeDurationMs.ToString(CultureInfo.InvariantCulture);
@@ -51,16 +62,80 @@ public partial class SettingsWindow : Window
         MonitorList.Children.Clear();
         foreach (var monitor in _controller.Monitors)
         {
+            var device = monitor.DeviceName;
+            var enabled = _controller.IsMonitorEnabled(device);
+            var opacityPct = Math.Clamp(_controller.GetMonitorBlankOpacity(device) * 100.0, 5, 100);
+
+            var row = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
+
             var box = new CheckBox
             {
                 Content = monitor.DisplayName,
-                IsChecked = _controller.IsMonitorEnabled(monitor.DeviceName),
-                Tag = monitor.DeviceName
+                IsChecked = enabled,
+                Tag = device
             };
             box.Checked += MonitorCheck_Changed;
             box.Unchecked += MonitorCheck_Changed;
-            MonitorList.Children.Add(box);
+            row.Children.Add(box);
+
+            var strengthHeader = new DockPanel { Margin = new Thickness(28, 8, 0, 0) };
+            var pctLabel = new TextBlock
+            {
+                Text = $"{opacityPct:0}%",
+                Width = 40,
+                TextAlignment = TextAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = (Brush)FindResource("TextMuted")
+            };
+            DockPanel.SetDock(pctLabel, Dock.Right);
+            strengthHeader.Children.Add(pctLabel);
+            strengthHeader.Children.Add(new TextBlock
+            {
+                Text = "Blank strength",
+                VerticalAlignment = VerticalAlignment.Center,
+                FontSize = 12,
+                Foreground = (Brush)FindResource("TextMuted")
+            });
+            row.Children.Add(strengthHeader);
+
+            var slider = new Slider
+            {
+                Minimum = 5,
+                Maximum = 100,
+                Value = opacityPct,
+                IsMoveToPointEnabled = true,
+                Margin = new Thickness(28, 6, 0, 0),
+                Tag = device,
+                IsEnabled = true
+            };
+            slider.ValueChanged += (_, e) =>
+            {
+                if (_suppressEvents)
+                    return;
+
+                var pct = Math.Clamp(e.NewValue, 5, 100);
+                pctLabel.Text = $"{pct:0}%";
+                _controller.PreviewMonitorOpacity(device, pct / 100.0);
+
+                if (_opacityDraggingDevice is null)
+                    _controller.CommitMonitorOpacity(device);
+            };
+            slider.PreviewMouseLeftButtonDown += (_, _) => _opacityDraggingDevice = device;
+            slider.PreviewMouseLeftButtonUp += (_, _) => EndMonitorOpacityDrag(device);
+            slider.LostMouseCapture += (_, _) => EndMonitorOpacityDrag(device);
+
+            row.Children.Add(slider);
+            MonitorList.Children.Add(row);
         }
+    }
+
+    private void EndMonitorOpacityDrag(string device)
+    {
+        if (_opacityDraggingDevice != device)
+            return;
+
+        _opacityDraggingDevice = null;
+        _controller.CommitMonitorOpacity(device);
     }
 
     private void EnabledCheck_Changed(object sender, RoutedEventArgs e)
@@ -68,6 +143,33 @@ public partial class SettingsWindow : Window
         if (_suppressEvents)
             return;
         _controller.SetEnabled(EnabledCheck.IsChecked == true);
+    }
+
+    private void WakeOnWindowCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressEvents)
+            return;
+        _controller.SetWakeOnWindowActivity(WakeOnWindowCheck.IsChecked == true);
+    }
+
+    private void LaunchOnStartupCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressEvents)
+            return;
+
+        var enabled = LaunchOnStartupCheck.IsChecked == true;
+        if (_controller.SetLaunchOnStartup(enabled, out var error))
+            return;
+
+        _suppressEvents = true;
+        LaunchOnStartupCheck.IsChecked = !enabled;
+        _suppressEvents = false;
+        MessageBox.Show(
+            this,
+            error ?? "Could not update Windows startup.",
+            "Blanker",
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
     }
 
     private void MonitorCheck_Changed(object sender, RoutedEventArgs e)
@@ -167,7 +269,7 @@ public partial class SettingsWindow : Window
         RefreshFromController();
         MessageBox.Show(
             this,
-            "Defaults restored.\nEnabled on, blank after 3s, fade 280ms, hotkey Ctrl+Alt+B.",
+            "Defaults restored.\nEnabled on, wake on window focus, per-monitor blank 100%, after 3s, fade 280ms, hotkey Ctrl+Alt+B.",
             "Blanker",
             MessageBoxButton.OK,
             MessageBoxImage.Information);

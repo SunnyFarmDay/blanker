@@ -9,16 +9,21 @@ namespace Blanker;
 
 public partial class OverlayWindow : Window
 {
-    private Duration _fadeDuration;
-    private bool _isBlackedOut;
+    private TimeSpan _fadeDuration;
+    private double _blankOpacity = 1.0;
+    private bool _wantBlanked;
+    private bool _previewing;
     private bool _clickThrough;
+    private double _targetVeil = 0;
+    private bool _isAnimating;
 
     public MonitorInfo Monitor { get; }
 
-    public OverlayWindow(MonitorInfo monitor, int fadeDurationMs = 280)
+    public OverlayWindow(MonitorInfo monitor, int fadeDurationMs = 280, double blankOpacity = 1.0)
     {
         Monitor = monitor;
-        _fadeDuration = new Duration(TimeSpan.FromMilliseconds(fadeDurationMs));
+        _fadeDuration = TimeSpan.FromMilliseconds(Math.Clamp(fadeDurationMs, 50, 2000));
+        _blankOpacity = ClampOpacity(blankOpacity);
         InitializeComponent();
 
         SourceInitialized += (_, _) =>
@@ -29,43 +34,130 @@ public partial class OverlayWindow : Window
         };
     }
 
+    private double VeilOpacity
+    {
+        get => Veil.Opacity;
+        set => Veil.Opacity = value;
+    }
+
     public void SetFadeDuration(int fadeDurationMs)
     {
-        _fadeDuration = new Duration(TimeSpan.FromMilliseconds(Math.Clamp(fadeDurationMs, 50, 2000)));
+        _fadeDuration = TimeSpan.FromMilliseconds(Math.Clamp(fadeDurationMs, 50, 2000));
+    }
+
+    public void SetBlankOpacity(double opacity)
+    {
+        var next = ClampOpacity(opacity);
+        if (Math.Abs(_blankOpacity - next) < 0.001)
+            return;
+
+        _blankOpacity = next;
+
+        if (_previewing)
+        {
+            SnapVeil(_blankOpacity);
+            return;
+        }
+
+        if (_wantBlanked)
+            StartFade(_blankOpacity);
+    }
+
+    public void BeginOpacityPreview(double opacity)
+    {
+        _blankOpacity = ClampOpacity(opacity);
+        _previewing = true;
+        _wantBlanked = true;
+        SetClickThrough(true);
+        SnapVeil(_blankOpacity);
+    }
+
+    public void EndOpacityPreview()
+    {
+        _previewing = false;
     }
 
     public void FadeToBlack()
     {
-        if (_isBlackedOut)
+        if (_previewing)
             return;
 
-        _isBlackedOut = true;
-        SetClickThrough(false);
-        BeginAnimation(OpacityProperty, new DoubleAnimation(Opacity, 1.0, _fadeDuration)
-        {
-            FillBehavior = FillBehavior.HoldEnd,
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut }
-        });
+        _wantBlanked = true;
+        SetClickThrough(true);
+        StartFade(_blankOpacity);
     }
 
     public void FadeClear()
     {
-        if (!_isBlackedOut && Opacity <= 0.01)
+        if (_previewing)
             return;
 
-        _isBlackedOut = false;
-        var animation = new DoubleAnimation(Opacity, 0.0, _fadeDuration)
+        _wantBlanked = false;
+        StartFade(0);
+    }
+
+    private void StartFade(double target)
+    {
+        target = Math.Clamp(target, 0, 1);
+
+        // Already going there or already there — never restart mid-fade.
+        if (_isAnimating && Math.Abs(_targetVeil - target) < 0.001)
+            return;
+        if (!_isAnimating && Math.Abs(VeilOpacity - target) < 0.015)
         {
+            VeilOpacity = target;
+            _targetVeil = target;
+            return;
+        }
+
+        var from = VeilOpacity;
+        // If superseding another fade, continue from current visual value.
+        Veil.BeginAnimation(UIElement.OpacityProperty, null);
+        VeilOpacity = from;
+
+        _targetVeil = target;
+        _isAnimating = true;
+
+        // Scale duration by remaining distance so a mid-fade reverse still feels right.
+        var fullSpan = Math.Max(_blankOpacity, 0.05);
+        var distance = Math.Abs(target - from);
+        var ms = _fadeDuration.TotalMilliseconds * Math.Clamp(distance / fullSpan, 0.15, 1.0);
+        var duration = new Duration(TimeSpan.FromMilliseconds(Math.Max(ms, 50)));
+
+        var animation = new DoubleAnimation(from, target, duration)
+        {
+            // HoldEnd keeps the animated value without a Completed snap hitch.
             FillBehavior = FillBehavior.HoldEnd,
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut }
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
         };
+
         animation.Completed += (_, _) =>
         {
-            if (!_isBlackedOut)
+            if (Math.Abs(_targetVeil - target) > 0.001)
+                return; // superseded
+
+            _isAnimating = false;
+            // Bake value then clear animation clock to avoid later jumps.
+            var baked = target;
+            Veil.BeginAnimation(UIElement.OpacityProperty, null);
+            VeilOpacity = baked;
+
+            if (!_wantBlanked && !_previewing)
                 SetClickThrough(true);
         };
-        BeginAnimation(OpacityProperty, animation);
+
+        Veil.BeginAnimation(UIElement.OpacityProperty, animation);
     }
+
+    private void SnapVeil(double target)
+    {
+        Veil.BeginAnimation(UIElement.OpacityProperty, null);
+        VeilOpacity = target;
+        _targetVeil = target;
+        _isAnimating = false;
+    }
+
+    private static double ClampOpacity(double opacity) => Math.Clamp(opacity, 0.05, 1.0);
 
     private void PlaceOnMonitor()
     {
