@@ -12,8 +12,8 @@
     <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
     <RootNamespace>Blanker</RootNamespace>
     <AssemblyName>Blanker</AssemblyName>
-    <Version>0.2.0</Version>
-    <InformationalVersion>0.2.0</InformationalVersion>
+    <Version>0.2.1</Version>
+    <InformationalVersion>0.2.1</InformationalVersion>
     <Product>Blanker</Product>
     <Authors>SunnyFarmDay</Authors>
     <Description>Blank selected Windows monitors when the mouse leaves them.</Description>
