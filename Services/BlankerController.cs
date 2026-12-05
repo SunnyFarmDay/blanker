@@ -132,6 +132,9 @@ public sealed class BlankerController : IDisposable
         else
         {
             ApplyStateImmediate();
+            // Slight dim flash so enable is obvious; disable stays sound-only.
+            foreach (var overlay in _overlays.Values)
+                overlay.PlayEnableHint();
         }
 
         Persist();

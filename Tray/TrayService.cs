@@ -19,8 +19,8 @@ public sealed class TrayService : IDisposable
         _controller = controller;
         _openSettings = openSettings;
 
-        _iconOn = LoadIcon("icon.ico");
-        _iconOff = LoadIcon("icon-off.ico") ?? _iconOn;
+        _iconOn = LoadEmbeddedIcon("Assets/icon.ico");
+        _iconOff = LoadEmbeddedIcon("Assets/icon-off.ico") ?? _iconOn;
 
         _notifyIcon = new NotifyIcon
         {
@@ -42,20 +42,26 @@ public sealed class TrayService : IDisposable
     private string TrayText() =>
         _controller.IsEnabled ? "Blanker — active" : "Blanker — inactive";
 
-    private static Icon? LoadIcon(string fileName)
+    private static Icon? LoadEmbeddedIcon(string resourcePath)
     {
         try
         {
-            var path = Path.Combine(AppContext.BaseDirectory, "Assets", fileName);
-            if (File.Exists(path))
-                return new Icon(path);
+            var uri = new Uri($"pack://application:,,,/{resourcePath}", UriKind.Absolute);
+            var info = Application.GetResourceStream(uri);
+            if (info?.Stream is null)
+                return null;
+
+            // Icon keeps the stream; copy so the pack stream can close.
+            using var source = info.Stream;
+            var copy = new MemoryStream();
+            source.CopyTo(copy);
+            copy.Position = 0;
+            return new Icon(copy);
         }
         catch
         {
-            // fall back
+            return null;
         }
-
-        return null;
     }
 
     private void OnStateChanged()

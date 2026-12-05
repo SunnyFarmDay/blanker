@@ -13,6 +13,7 @@ public partial class OverlayWindow : Window
     private double _blankOpacity = 1.0;
     private bool _wantBlanked;
     private bool _previewing;
+    private bool _pulsing;
     private bool _clickThrough;
     private double _targetVeil = 0;
     private bool _isAnimating;
@@ -79,7 +80,7 @@ public partial class OverlayWindow : Window
 
     public void FadeToBlack()
     {
-        if (_previewing)
+        if (_previewing || _pulsing)
             return;
 
         _wantBlanked = true;
@@ -89,11 +90,65 @@ public partial class OverlayWindow : Window
 
     public void FadeClear()
     {
-        if (_previewing)
+        if (_previewing || _pulsing)
             return;
 
         _wantBlanked = false;
         StartFade(0);
+    }
+
+    /// <summary>Subtle dim → clear flash so enable feels acknowledged.</summary>
+    public void PlayEnableHint()
+    {
+        if (_previewing || _pulsing)
+            return;
+
+        _pulsing = true;
+        SetClickThrough(true);
+
+        var from = VeilOpacity;
+        Veil.BeginAnimation(UIElement.OpacityProperty, null);
+        VeilOpacity = from;
+        _isAnimating = true;
+
+        const double peak = 0.18;
+        var up = new DoubleAnimation(from, peak, TimeSpan.FromMilliseconds(90))
+        {
+            FillBehavior = FillBehavior.Stop,
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+
+        up.Completed += (_, _) =>
+        {
+            if (!_pulsing)
+                return;
+
+            var down = new DoubleAnimation(peak, 0, TimeSpan.FromMilliseconds(160))
+            {
+                FillBehavior = FillBehavior.Stop,
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+            };
+
+            down.Completed += (_, _) =>
+            {
+                Veil.BeginAnimation(UIElement.OpacityProperty, null);
+                VeilOpacity = 0;
+                _targetVeil = 0;
+                _isAnimating = false;
+                _pulsing = false;
+
+                // Resume whatever blank/clear state Tick already wanted.
+                if (_wantBlanked)
+                    StartFade(_blankOpacity);
+                else
+                    StartFade(0);
+            };
+
+            Veil.BeginAnimation(UIElement.OpacityProperty, down);
+        };
+
+        _targetVeil = peak;
+        Veil.BeginAnimation(UIElement.OpacityProperty, up);
     }
 
     private void StartFade(double target)
